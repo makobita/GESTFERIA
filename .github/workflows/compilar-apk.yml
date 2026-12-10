@@ -35,8 +35,13 @@ jobs:
           npx cap sync android
 
       - name: Compilar el APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           # Firma siempre con la misma clave, para poder instalar las actualizaciones encima
+          # La clave está en el secreto KEYSTORE_B64 (Settings > Secrets and variables > Actions)
+          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > recursos/debug.keystore; fi
+          if [ ! -f recursos/debug.keystore ]; then echo "Falta el secreto KEYSTORE_B64 con la clave de firma"; exit 1; fi
           mkdir -p ~/.android
           cp recursos/debug.keystore ~/.android/debug.keystore
           cd android
