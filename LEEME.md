@@ -7,7 +7,7 @@ Proyecto completo de la app. Al subirlo a GitHub, el archivo de instalación (AP
 | Carpeta / archivo | Para qué sirve |
 |---|---|
 | `www/index.html` | La app entera |
-| `recursos/` | Icono de la app, pantalla de arranque y clave de firma (`debug.keystore`, para que las actualizaciones se instalen encima) |
+| `recursos/` | Icono de la app, pantalla de arranque (la clave de firma ya no está aquí: va en el secreto `KEYSTORE_B64` de GitHub) |
 | `scripts/` | Ajustes automáticos: permisos de Bluetooth, pantalla horizontal, icono |
 | `.github/workflows/` | Las instrucciones para que GitHub cree el APK |
 | `package.json`, `capacitor.config.json` | Configuración del proyecto Android |
@@ -75,7 +75,7 @@ El archivo `venta-tickets.apk` aparece en la carpeta del proyecto.
 
 ## Actualizar la app sin desinstalarla
 
-Cada APK se firma siempre con la misma clave (`recursos/debug.keystore`, configurada por `scripts/firma-android.js`)
+Cada APK se firma siempre con la misma clave (guardada en el secreto `KEYSTORE_B64` de GitHub; el workflow la escribe en `recursos/debug.keystore` al compilar)
 y lleva un número de versión más alto que el anterior, así que se instala encima conservando todos los datos.
 Si la tablet tiene una versión antigua firmada con otra clave, hay que desinstalarla **una última vez**.
 
