@@ -1085,7 +1085,24 @@ select.inp{ padding-right:18px; }
 @keyframes giroLuz{ to{ --hue:360deg; } }
 .smp-pg, .ap-col.spad, .ap-prev .spad{ --gw:100%; --gh:100%; --ox:0px; --oy:0px; }
 /* El reloj de los efectos solo corre en las páginas que tienen algún botón con luz: en las demás no se veía y cargaba la tablet */
-.smp-pg.con-luz, .ap-col.spad, .ap-prev .spad{ animation:faseLuz 6.5s ease-in-out infinite, giroLuz 4s linear infinite; }
+.smp.editando .smp-pg.con-luz, .ap-col.spad, .ap-prev .spad{ animation:faseLuz 6.5s ease-in-out infinite, giroLuz 4s linear infinite; }
+/* Fuera de la edición, las luces las mueve la tarjeta gráfica: el giro de color es un filtro animado y el degradado es una capa
+   (.sp-luz) que se desliza. Se ve igual y no ocupa al procesador que atiende los toques */
+@keyframes hueLuz{ from{ filter:hue-rotate(0deg); } to{ filter:hue-rotate(360deg); } }
+@keyframes deslizaLuz{ 0%, 100%{ transform:translateX(0); } 50%{ transform:translateX(calc(var(--gw) * -3)); } }
+.smp:not(.editando) .smp-pg > .spad:is(.pfx-rgb, .pfx-rgbneon){ animation:hueLuz 4s linear infinite; }
+.sp-luz{ display:none; }
+.smp:not(.editando) .smp-pg > .spad:is(.pfx-aurora, .pfx-atardecer, .pfx-oceano){ background-image:none; }
+.smp:not(.editando) .smp-pg > .spad > .sp-luz{ display:block; position:absolute; inset:0; z-index:0; }
+.sp-luz::before{ content:""; position:absolute; top:0; bottom:0; left:0; width:calc(100% + var(--gw) * 3); background-image:var(--luz); background-size:calc(var(--gw) * 4) var(--gh);
+  background-position:calc(-1 * var(--ox)) calc(-1 * var(--oy)); animation:deslizaLuz 6.5s ease-in-out infinite; }
+.smp:not(.editando) .smp-pg > .spad.sonando:is(.pfx-aurora, .pfx-atardecer, .pfx-oceano)::before{ z-index:1; } /* el parpadeo de «sonando», por encima del degradado */
+.pfx-aurora > .sp-luz{ --luz:linear-gradient(120deg,#00f5d4,#9b5de5,#f15bb5,#00bbf9,#00f5d4); }
+.pfx-atardecer > .sp-luz{ --luz:linear-gradient(120deg,#ff7a18,#ff3d77,#a43cff,#ffb347,#ff7a18); }
+.pfx-oceano > .sp-luz{ --luz:linear-gradient(120deg,#00c6ff,#0072ff,#00f5a0,#7f00ff,#00c6ff); }
+/* Las páginas que no se ven no gastan en luces */
+.smp-pg:not(.a-la-vista) > .spad:is(.pulso, [class*="pfx-"]), .smp-pg:not(.a-la-vista) > .spad > .sp-luz::before{ animation:none !important; }
+@media (prefers-reduced-motion: reduce){ .sp-luz::before{ animation:none !important; } }
 .ap-col.spad, .ap-prev .spad{ animation:faseLuz 6.5s ease-in-out infinite, giroLuz 4s linear infinite !important; }
 @media (prefers-reduced-motion: reduce){ .smp-pg, .ap-col.spad, .ap-prev .spad{ animation:none !important; } }
 @media (prefers-reduced-motion: reduce){ .spad[class*="pfx-"]{ animation:none !important; } }
@@ -6156,8 +6173,10 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     return lista.map(([a,b]) => `<div class="c-row"><span>${a}</span><b>${b}</b></div>`).join('')
       + `<div class="c-row sub"><span>Ventas realizadas</span><b>${r.ventas}</b></div>`;
   }
-  const fechaCorta = d => d.toLocaleDateString(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric' });
-  const diaSemana = d => { const s = d.toLocaleDateString(LOCALE, { weekday:'long' }); return s.charAt(0).toUpperCase() + s.slice(1); };
+  // Los formatos de fecha se preparan una sola vez: crearlos para cada fila era lo que hacía lenta la lista de cierres
+  const FMT_CORTA = new Intl.DateTimeFormat(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric' }), FMT_DIA = new Intl.DateTimeFormat(LOCALE, { weekday:'long' });
+  const fechaCorta = d => FMT_CORTA.format(d);
+  const diaSemana = d => { const s = FMT_DIA.format(d); return s.charAt(0).toUpperCase() + s.slice(1); };
   const WX_NOMBRE = { sol:'Sol', nubes:'Nubes', lluvia:'Lluvia', viento:'Viento', tormenta:'Tormenta' };
   // Filtro de cierres por periodo de fechas y por feria
   let filtro = { desde:'', hasta:'', feria:'' };
@@ -7723,7 +7742,8 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     if(f) cls += ' foto';
     if(!pad.snd) cls += ' sin-snd';
     if(pad.icono === 'ninguno') cls += ' sin-icono';
-    return `<button class="${cls}" data-pg="${pg}" data-i="${i}" data-id="${pad.id}"${dk} style="${st}">${foto}<span class="sp-ic">${icoPad(pad.icono)}</span><span class="sp-nm">${esc(pad.nombre || '')}</span></button>`;
+    const luz = tipo === 'fx' && (val === 'aurora' || val === 'atardecer' || val === 'oceano') ? '<span class="sp-luz"></span>' : ''; // degradado en movimiento
+    return `<button class="${cls}" data-pg="${pg}" data-i="${i}" data-id="${pad.id}"${dk} style="${st}">${luz}${foto}<span class="sp-ic">${icoPad(pad.icono)}</span><span class="sp-nm">${esc(pad.nombre || '')}</span></button>`;
   }
   // Medidas de la cuadrícula y posición de cada botón, para que los efectos de luz se vean como una sola pantalla
   function colocarLuces(){
@@ -7747,7 +7767,22 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     pintarPagsBar(); pintarSonando(); pintarFxBtns();
     colocarLuces();
   }
+  // Las luces solo se mueven en la página que se ve (y en las de al lado mientras se desliza), todas con el mismo reloj para ir a la vez
+  const LUCES = new Set(['hueLuz', 'deslizaLuz', 'faseLuz', 'giroLuz', 'pulsoColor', 'pulsoLuz', 'angGira', 'arcArriba', 'arcAbajo', 'arcIzq', 'arcDer']);
+  let esperaLuces = 0, ultLuces = 0;
+  function encenderLuces(moviendo){
+    clearTimeout(esperaLuces);
+    let cambia = false;
+    [...$('#smpTrack').children].forEach((el, i) => {
+      const ver = editando || i === pagina || (moviendo && (Math.abs(i - pagina) === 1 || i === ultLuces));
+      if(ver !== el.classList.contains('a-la-vista')){ el.classList.toggle('a-la-vista', ver); cambia = cambia || ver; }
+    });
+    if(cambia && $('#smpTrack').getAnimations) $('#smpTrack').getAnimations({ subtree:true }).forEach(a => { if(LUCES.has(a.animationName)) a.startTime = 0; });
+    if(moviendo) esperaLuces = setTimeout(() => { if(gesto && gesto.swipe) return; ultLuces = pagina; encenderLuces(false); }, 500);
+    else ultLuces = pagina;
+  }
   function moverTrack(animar){
+    encenderLuces(animar);
     const tr2 = $('#smpTrack');
     if(!animar) tr2.style.transition = 'none';
     tr2.style.transform = `translateX(${-pagina * 100}%)`;
@@ -7788,7 +7823,7 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     if(arrastre){ moverArrastre(e); return; }
     if(!gesto) return;
     const dx = e.clientX - gesto.x0, dy = e.clientY - gesto.y0;
-    if(!gesto.swipe && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy)){ gesto.swipe = true; clearTimeout(gesto.t); $('#smpTrack').style.transition = 'none'; }
+    if(!gesto.swipe && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy)){ gesto.swipe = true; clearTimeout(gesto.t); encenderLuces(true); $('#smpTrack').style.transition = 'none'; }
     if(gesto.swipe){
       const w = vp.clientWidth, n = vistaPags().length;
       let off = dx; if((pagina === 0 && dx > 0) || (pagina === n - 1 && dx < 0)) off = dx / 3; // tope en la primera y la última
