@@ -1083,7 +1083,9 @@ select.inp{ padding-right:18px; }
 @property --hue{ syntax:'<angle>'; inherits:true; initial-value:0deg; }
 @keyframes faseLuz{ 0%{ --f:0; } 50%{ --f:1; } 100%{ --f:0; } }
 @keyframes giroLuz{ to{ --hue:360deg; } }
-.smp-pg, .ap-col.spad, .ap-prev .spad{ --gw:100%; --gh:100%; --ox:0px; --oy:0px; animation:faseLuz 6.5s ease-in-out infinite, giroLuz 4s linear infinite; }
+.smp-pg, .ap-col.spad, .ap-prev .spad{ --gw:100%; --gh:100%; --ox:0px; --oy:0px; }
+/* El reloj de los efectos solo corre en las páginas que tienen algún botón con luz: en las demás no se veía y cargaba la tablet */
+.smp-pg.con-luz, .ap-col.spad, .ap-prev .spad{ animation:faseLuz 6.5s ease-in-out infinite, giroLuz 4s linear infinite; }
 .ap-col.spad, .ap-prev .spad{ animation:faseLuz 6.5s ease-in-out infinite, giroLuz 4s linear infinite !important; }
 @media (prefers-reduced-motion: reduce){ .smp-pg, .ap-col.spad, .ap-prev .spad{ animation:none !important; } }
 @media (prefers-reduced-motion: reduce){ .spad[class*="pfx-"]{ animation:none !important; } }
@@ -7279,6 +7281,7 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
   const vistaPags = () => editando ? editPags.map(pg => pg.map(e => e.p)) : smp.paginas;
   const fondos = new Map();   // clave → imagen de fondo (data URL)
   const buffers = new Map();  // clave → sonido ya decodificado
+  const preparando = new Map(); // clave → sonido que se está decodificando ahora
   const nuevaId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const mmss = s => { s = Math.max(0, s || 0); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
 
@@ -7303,12 +7306,27 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
   async function bufferDe(clave){
     if(!clave) return null;
     if(buffers.has(clave)) return buffers.get(clave);
-    const blob = await IDB.get(clave); if(!blob) return null;
-    const ab = await blob.arrayBuffer();
-    const buf = await new Promise((ok, ko) => motor().decodeAudioData(ab, ok, ko));
-    buffers.set(clave, buf);
-    return buf;
+    if(preparando.has(clave)) return preparando.get(clave); // ya se está preparando: no se hace dos veces
+    const tarea = (async () => {
+      const blob = await IDB.get(clave); if(!blob) return null;
+      const ab = await blob.arrayBuffer();
+      const buf = await new Promise((ok, ko) => motor().decodeAudioData(ab, ok, ko));
+      buffers.set(clave, buf);
+      return buf;
+    })();
+    preparando.set(clave, tarea);
+    try{ return await tarea; } finally{ preparando.delete(clave); }
   }
+  // Preparar una reverb es lo que más tarda al pulsar un botón: se guardan algunas ya listas, y solo se conecta si el sonido la usa
+  const reverbs = []; let esperaReverb = 0;
+  const nuevaReverb = () => { const conv = actx.createConvolver(); conv.buffer = impulso; return conv; };
+  const usaReverb = () => fxOn.reverb || smp.paginas.some(pg => pg.some(p => p && p.fx && p.fx.reverb && p.fx.reverb.on && p.fx.reverb.amt));
+  function prepararReverb(){
+    clearTimeout(esperaReverb);
+    if(reverbs.length >= 4 || !usaReverb()) return;
+    esperaReverb = setTimeout(() => { if(!motor()) return; reverbs.push(nuevaReverb()); prepararReverb(); }, 400); // de una en una y sin toques recientes
+  }
+  function ponerReverb(v){ v.conv = reverbs.pop() || nuevaReverb(); v.chOut.connect(v.conv); v.conv.connect(v.revWet); prepararReverb(); }
   // Cada sonido que suena tiene su propia cadena de efectos, que se puede cambiar mientras suena
   function crearVoz(buf, pad, op = {}){
     const c = motor(), t = c.currentTime;
@@ -7353,12 +7371,11 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     const tFb = c.createGain(); tFb.gain.value = 0; const tapeWet = c.createGain(); tapeWet.gain.value = 0;
     const wow = c.createOscillator(), wg = c.createGain(); wow.frequency.value = .55; wg.gain.value = .0035; wow.connect(wg); wg.connect(tDel.delayTime); wow.start(t); lfos.push(wow);
     chOut.connect(tDel); tDel.connect(tLp); tLp.connect(tHp); tHp.connect(tSat); tSat.connect(tFb); tFb.connect(tDel); tSat.connect(tapeWet); tapeWet.connect(out);
-    const conv = c.createConvolver(); conv.buffer = impulso; const revWet = c.createGain(); revWet.gain.value = 0;
-    chOut.connect(conv); conv.connect(revWet); revWet.connect(out);
+    const revWet = c.createGain(); revWet.gain.value = 0; revWet.connect(out); // la reverb se conecta en ponerReverb, solo si hace falta
     out.connect(masterG);
     src.connect(vg);
     const ini = op.ini || 0, fin = op.fin || buf.duration;
-    const v = { src, vg, dsDry, dsWet, ws, dsK:-1, chDry, chWet, delay, fb, ecoWet, tFb, tapeWet, revWet, out, lfos, pad, fxPad: op.fx !== undefined ? op.fx : pad.fx, solo: !!op.solo,
+    const v = { src, vg, dsDry, dsWet, ws, dsK:-1, chDry, chWet, chOut, delay, fb, ecoWet, tFb, tapeWet, revWet, out, lfos, pad, fxPad: op.fx !== undefined ? op.fx : pad.fx, solo: !!op.solo,
       dur: Math.max(.01, fin - ini), pos: 0, tPrev: t, nombre: pad.nombre || 'Sonido' };
     aplicarFxVoz(v, true);
     src.start(t, ini, fin - ini);
@@ -7387,12 +7404,15 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     fijar(v.chWet.gain, ch * .8, inm); fijar(v.chDry.gain, 1 - ch * .3, inm);
     fijar(v.fb.gain, ec ? .18 + ec * .5 : 0, inm); fijar(v.ecoWet.gain, ec * .8, inm);
     fijar(v.tFb.gain, tp ? .25 + tp * .5 : 0, inm); fijar(v.tapeWet.gain, tp * .9, inm);
+    if(rv && !v.conv) ponerReverb(v);
     fijar(v.revWet.gain, rv * 1.4, inm);
     fijar(v.src.playbackRate, Math.pow(2, pt / 12), inm);
   }
-  const aplicarFxTodas = () => voces.forEach(v => aplicarFxVoz(v));
+  const aplicarFxTodas = () => { voces.forEach(v => aplicarFxVoz(v)); prepararReverb(); };
   function pararVoz(v){ try{ v.out.gain.setValueAtTime(0, actx.currentTime); v.src.onended = null; v.src.stop(); } catch(_){} try{ v.out.disconnect(); } catch(_){} (v.lfos || []).forEach(o => { try{ o.stop(); } catch(_){} }); }
-  function pararTodo(){ voces.forEach(pararVoz); colas.forEach(pararVoz); voces = []; colas = []; pintarSonando(); pintarProg(); if(typeof subirMusica === 'function') subirMusica(); }
+  let turnoToque = 0; // el último toque (o Stop) manda sobre un sonido que aún se esté preparando
+  function callarVoces(){ voces.forEach(pararVoz); colas.forEach(pararVoz); voces = []; colas = []; }
+  function pararTodo(){ turnoToque++; callarVoces(); pintarSonando(); pintarProg(); if(typeof subirMusica === 'function') subirMusica(); }
   let ultPintado = 0;
   function bucle(){
     const t = actx ? actx.currentTime : 0;
@@ -7406,25 +7426,32 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     else $('#trPos').style.display = 'none';
     if(voces.length) requestAnimationFrame(bucle); else { rafOn = false; subirMusica(); }
   }
+  let ultNom = null, ultTm = null;
   function pintarProg(){
     const v = voces[voces.length - 1];
-    $('#smpNow').textContent = v ? '▶ ' + v.nombre : 'Nada sonando';
-    $('#smpTime').textContent = v ? mmss(Math.min(v.pos, v.dur)) + ' / ' + mmss(v.dur) : '';
+    const nom = v ? '▶ ' + v.nombre : 'Nada sonando', tm = v ? mmss(Math.min(v.pos, v.dur)) + ' / ' + mmss(v.dur) : '';
+    if(nom !== ultNom){ ultNom = nom; $('#smpNow').textContent = nom; } // los textos solo se tocan cuando cambian
+    if(tm !== ultTm){ ultTm = tm; $('#smpTime').textContent = tm; }
     $('#smpBarFill').style.width = v ? Math.min(100, v.pos / v.dur * 100) + '%' : '0%';
   }
   const padEl = pad => pad && pad.id ? document.querySelector('#smpTrack .spad[data-id="' + pad.id + '"]') : null;
   function pintarSonando(){ $$('#smpTrack .spad').forEach(el => el.classList.toggle('sonando', voces.some(v => v.pad && v.pad.id === el.dataset.id))); }
   async function tocar(pg, i){
     const pad = vistaPags()[pg] && vistaPags()[pg][i]; if(!pad || !pad.snd) return;
-    const el = document.querySelector(`#smpTrack .spad[data-pg="${pg}"][data-i="${i}"]`);
-    if(el){ el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
-    if(!motor()){ toast('Este dispositivo no permite reproducir sonido', 'err'); return; }
+    const destello = () => { const el = document.querySelector(`#smpTrack .spad[data-pg="${pg}"][data-i="${i}"]`); if(el){ el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } };
+    if(!motor()){ destello(); toast('Este dispositivo no permite reproducir sonido', 'err'); return; }
+    const turno = ++turnoToque;
     try{
-      const b = await bufferDe(pad.snd);
-      // Un sonido nuevo corta los que estuvieran sonando en el sampler (y sus ecos) y empieza el último pulsado
-      if(b){ pararTodo(); crearVoz(b, pad); pintarSonando(); } else toast('No se encuentra el sonido de este botón', 'err');
+      let b = buffers.get(pad.snd); const listo = !!b;
+      if(!listo){ destello(); b = await bufferDe(pad.snd); if(turno !== turnoToque) return; }
+      if(!b){ toast('No se encuentra el sonido de este botón', 'err'); return; }
+      // Un sonido nuevo corta los que estuvieran sonando en el sampler (y sus ecos) y empieza el último pulsado.
+      // Primero suena y después se dibuja; la música no se sube y se baja entre un sonido y el siguiente
+      callarVoces(); crearVoz(b, pad);
+      if(listo) destello();
+      pintarSonando(); pintarProg();
     }
-    catch(e){ toast('No se pudo reproducir el sonido', 'err'); }
+    catch(e){ if(!voces.length) subirMusica(); toast('No se pudo reproducir el sonido', 'err'); }
   }
   // Configuración del sampler (engranaje)
   /* ----- Orden de los módulos de arriba (Stop, volumen y efectos) ----- */
@@ -7648,10 +7675,11 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     });
   }
   alRedimensionar(() => { if(current === 'sampler') colocarLuces(); });
+  const CON_LUZ = /class="spad[^"]* pfx-(rgb|aurora|rgbneon|atardecer|oceano)\b/; // efectos que usan el reloj de luz de la página
   function renderSampler(animar){
     const pags = vistaPags();
     if(pagina >= pags.length) pagina = pags.length - 1;
-    $('#smpTrack').innerHTML = pags.map((p, pg) => `<div class="smp-pg">${p.map((pad, i) => padHTML(pad, pg, i, editando ? editPags[pg][i].k : '')).join('')}</div>`).join('');
+    $('#smpTrack').innerHTML = pags.map((p, pg) => { const h = p.map((pad, i) => padHTML(pad, pg, i, editando ? editPags[pg][i].k : '')).join(''); return `<div class="smp-pg${CON_LUZ.test(h) ? ' con-luz' : ''}">${h}</div>`; }).join('');
     $('#smp').classList.toggle('editando', editando);
     $('#smp').classList.toggle('ocultar-vacios', smp.verVacios === false);
     aplicarOrdenTop(editando ? editOrdenTop : ordenTop());
@@ -7676,7 +7704,16 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     const ks = new Set(); smp.paginas.forEach(pg => pg.forEach(p => { if(p && p.fondo && !fondos.has(p.fondo)) ks.add(p.fondo); }));
     for(const k of ks){ try{ const d = await IDB.get(k); if(d) fondos.set(k, d); } catch(_){} }
   }
-  function precargar(){ smp.paginas.forEach(pg => pg.forEach(p => { if(p && p.snd) bufferDe(p.snd).catch(() => {}); })); }
+  // Prepara primero la página que se ve y después las demás de dos en dos: así un botón pulsado mientras tanto no espera a los sonidos de otras páginas
+  let turnoPrecarga = 0;
+  async function precargar(){
+    const turno = ++turnoPrecarga, clavesDe = pg => (pg || []).filter(p => p && p.snd && !buffers.has(p.snd)).map(p => p.snd);
+    prepararReverb();
+    await Promise.allSettled(clavesDe(smp.paginas[pagina]).map(bufferDe));
+    const q = smp.paginas.flatMap(clavesDe);
+    const seguir = async () => { while(q.length && turno === turnoPrecarga){ try{ await bufferDe(q.shift()); } catch(_){} } };
+    seguir(); seguir();
+  }
 
   /* ----- Toques en los botones: tocar, mantener pulsado (menú) y deslizar (cambiar de página) ----- */
   let gesto = null;
