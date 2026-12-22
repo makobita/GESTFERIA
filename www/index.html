@@ -7431,7 +7431,7 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     src.onended = () => {
       // Cuando acaba, el eco y la reverb siguen sonando un poco: se guarda como «cola» para que Stop también la corte
       colas.push(v);
-      setTimeout(() => { try{ out.disconnect(); } catch(_){} v.lfos.forEach(o => { try{ o.stop(); } catch(_){} }); colas = colas.filter(x => x !== v); }, 4000); voces = voces.filter(x => x !== v); pintarSonando(); pintarProg(); };
+      v.tCola = setTimeout(() => { try{ out.disconnect(); } catch(_){} v.lfos.forEach(o => { try{ o.stop(); } catch(_){} }); colas = colas.filter(x => x !== v); liberarVoz(v); }, 4000); voces = voces.filter(x => x !== v); pintarSonando(); pintarProg(); };
     voces.push(v);
     bajarMusica();
     if(!rafOn){ rafOn = true; requestAnimationFrame(bucle); }
@@ -7458,7 +7458,17 @@ const mismoNombre = (a, b) => normNombre(a) === normNombre(b);
     fijar(v.src.playbackRate, Math.pow(2, pt / 12), inm);
   }
   const aplicarFxTodas = () => { voces.forEach(v => aplicarFxVoz(v)); prepararReverb(); };
-  function pararVoz(v){ try{ v.out.gain.setValueAtTime(0, actx.currentTime); v.src.onended = null; v.src.stop(); } catch(_){} try{ v.out.disconnect(); } catch(_){} (v.lfos || []).forEach(o => { try{ o.stop(); } catch(_){} }); }
+  // Suelta la memoria de un sonido parado (sobre todo la reverb y los ecos) sin esperar a que el sistema la recoja. El sonido
+  // ya preparado del botón se conserva, para que vuelva a sonar al instante. Se hace después, para no retrasar el que empieza
+  function liberarVoz(v){
+    if(v.libre) return; v.libre = true; clearTimeout(v.tCola);
+    setTimeout(() => {
+      [v.src, v.vg, v.ws, v.chOut, v.delay, v.fb, v.ecoWet, v.tFb, v.tapeWet, v.conv, v.revWet, v.out, ...(v.lfos || [])].forEach(n => { try{ n && n.disconnect(); } catch(_){} });
+      try{ if(v.conv) v.conv.buffer = null; } catch(_){}
+      v.conv = null;
+    }, 60);
+  }
+  function pararVoz(v){ liberarVoz(v); try{ v.out.gain.setValueAtTime(0, actx.currentTime); v.src.onended = null; v.src.stop(); } catch(_){} try{ v.out.disconnect(); } catch(_){} (v.lfos || []).forEach(o => { try{ o.stop(); } catch(_){} }); }
   let turnoToque = 0; // el último toque (o Stop) manda sobre un sonido que aún se esté preparando
   function callarVoces(){ voces.forEach(pararVoz); colas.forEach(pararVoz); voces = []; colas = []; }
   function pararTodo(){ turnoToque++; callarVoces(); pintarSonando(); pintarProg(); if(typeof subirMusica === 'function') subirMusica(); }
