@@ -3,6 +3,7 @@
   "appName": "GestFeria",
   "webDir": "www",
   "android": {
-    "allowMixedContent": false
+    "allowMixedContent": false,
+    "loggingBehavior": "none"
   }
 }

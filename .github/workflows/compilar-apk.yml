@@ -64,6 +64,7 @@ jobs:
           echo "VERSION=$V" >> $GITHUB_ENV
           cp android/app/build/outputs/apk/debug/app-debug.apk GestFeria-$V.apk
       - name: Publicar la versión
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'   # desde otra rama solo se compila un APK de prueba, sin avisar a las tablets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
