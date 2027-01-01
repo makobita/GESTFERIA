@@ -174,3 +174,30 @@ public class AudioFocoPlugin extends Plugin {
 `);
   console.log('Pantalla encendida y foco de audio configurados');
 }
+
+// Impresora Bluetooth clásica: el complemento solo controlaba algunos errores al conectar y con el Bluetooth apagado
+// Android cerraba la app entera. Se corrige en node_modules, antes de «cap sync», que es quien lo copia al proyecto.
+const dirBT = path.join(__dirname, '..', 'node_modules', 'cordova-plugin-bluetooth-serial', 'src', 'android', 'com', 'megster', 'cordova');
+function corregirBT(archivo, arreglo) {
+  const r = path.join(dirBT, archivo);
+  if (!fs.existsSync(r)) { console.error('No se encuentra ' + archivo); process.exit(1); }
+  let t = fs.readFileSync(r, 'utf8');
+  if (t.includes('GestFeriaConexion')) return; // ya corregido
+  const cambia = (de, a) => { if (t.split(de).length !== 2) { console.error('El complemento de Bluetooth ha cambiado: ' + de); process.exit(1); } t = t.replace(de, () => a); };
+  arreglo(cambia);
+  fs.writeFileSync(r, t);
+}
+corregirBT('BluetoothSerialService.java', cambia => {
+  cambia('Log.i(TAG, "BEGIN mConnectThread SocketType:" + mSocketType);',
+    'try { conectar(); } catch (Throwable t) { Log.e(TAG, "GestFeriaConexion", t); connectionFailed(); }\n        }\n\n        private void conectar() {\n            Log.i(TAG, "BEGIN mConnectThread SocketType:" + mSocketType);');
+});
+// Con IOException no bastaba: sin Bluetooth el socket queda vacío y falla con otros errores
+{
+  const r = path.join(dirBT, 'BluetoothSerialService.java');
+  fs.writeFileSync(r, fs.readFileSync(r, 'utf8').replace(/catch \(IOException (\w+)\)/g, 'catch (Exception $1)'));
+}
+// Una impresora sin nombre también cerraba la app al anotarlo en el registro
+corregirBT('BluetoothSerial.java', cambia => {
+  cambia('Log.i(TAG, msg.getData().getString(DEVICE_NAME));', 'Log.i(TAG, "GestFeriaConexion " + msg.getData().getString(DEVICE_NAME));');
+});
+console.log('Complemento de Bluetooth protegido');
